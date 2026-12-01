@@ -135,6 +135,14 @@ jobs:
                       </intent-filter>
                       <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_myq_info" />
                   </receiver>
+                  <receiver android:name=".AzanReceiver" android:exported="false">
+                      <intent-filter>
+                          <action android:name="android.intent.action.BOOT_COMPLETED" />
+                          <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                          <action android:name="android.intent.action.TIME_SET" />
+                          <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                      </intent-filter>
+                  </receiver>
               </application>''', 1)
           open(p, 'w').write(s)
           PY
@@ -155,6 +163,7 @@ jobs:
               @Override
               public void onCreate(Bundle savedInstanceState) {
                   registerPlugin(WidgetBridge.class);
+                  registerPlugin(AzanBridge.class);
                   super.onCreate(savedInstanceState);
                   WebSettings ws = getBridge().getWebView().getSettings();
                   ws.setTextZoom(100);

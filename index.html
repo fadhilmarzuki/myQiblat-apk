@@ -851,7 +851,7 @@ async function playAzan(isSubuh){
   au.currentTime=0;
   try{await au.play();return true;}catch(e){chime();return false;}
 }
-function stopAll(){au.pause();au.currentTime=0;$('ovl').classList.add('hide');if(window.__NAT&&LN)LN.removeAllDeliveredNotifications().catch(()=>{});}
+function stopAll(){au.pause();au.currentTime=0;$('ovl').classList.add('hide');if(window.__NAT&&LN)LN.removeAllDeliveredNotifications().catch(()=>{});if(window.__NAT&&AZN)AZN.stop().catch(()=>{});}
 $('ovlStop').onclick=stopAll;
 
 /* ---------- pemberitahuan ---------- */
@@ -915,9 +915,10 @@ $('azanSFile').onchange=()=>pickFile($('azanSFile'),'azanS','azanSName');
 function permTxt(){if(window.__NAT){$('sPerm').textContent=natPerm==='granted'?'✅ Notifikasi dibenarkan':natPerm==='denied'?'⛔ Notifikasi disekat':'Benarkan notifikasi';return;}const p=('Notification' in window)?Notification.permission:'unsupported';$('sPerm').textContent=p==='granted'?'✅ Notifikasi dibenarkan':p==='denied'?'⛔ Notifikasi disekat':p==='unsupported'?'Notifikasi tidak disokong':'Benarkan notifikasi';}
 $('sPerm').onclick=async()=>{if(window.__NAT){await natPermAsk();if(natPerm==='denied')setStatus('Notifikasi disekat. Buka Tetapan telefon → Apl → myQiblat → Pemberitahuan.',1);return;}if('Notification' in window&&Notification.permission==='default')await Notification.requestPermission();permTxt();if(Notification.permission==='denied')setStatus('Notifikasi disekat. Buka tetapan Chrome → Tetapan tapak → Pemberitahuan untuk membenarkan.',1);};
 $('sTest').onclick=async()=>{unlock();if(window.__NAT&&LN){const b=$('sTest');
-  if(b.dataset.on){clearInterval(+b.dataset.iv);delete b.dataset.on;b.textContent='▶ Uji bunyi';try{await LN.cancel({notifications:[{id:999}]});await LN.removeAllDeliveredNotifications();}catch(e){}return;}
+  if(b.dataset.on){clearInterval(+b.dataset.iv);delete b.dataset.on;b.textContent='▶ Uji bunyi';try{if(AZN)await AZN.stop();await LN.cancel({notifications:[{id:999}]});await LN.removeAllDeliveredNotifications();}catch(e){}return;}
   if(natPerm!=='granted')await natPermAsk();
-  try{await LN.schedule({notifications:[{id:999,title:'Ujian bunyi myQiblat',body:'Beginilah bunyi pemberitahuan waktu Zohor.',channelId:chFor('dhuhr'),schedule:{at:new Date(Date.now()+3000),allowWhileIdle:true}}]});}
+  try{if(AZN)await AZN.test({item:JSON.stringify({id:999,at:Date.now()+3000,title:'Ujian bunyi myQiblat',body:'Beginilah bunyi pemberitahuan waktu Zohor.',ch:chFor('dhuhr')})});
+      else await LN.schedule({notifications:[{id:999,title:'Ujian bunyi myQiblat',body:'Beginilah bunyi pemberitahuan waktu Zohor.',channelId:chFor('dhuhr'),schedule:{at:new Date(Date.now()+3000),allowWhileIdle:true}}]});}
   catch(e){toast('⚠️ Gagal menguji bunyi: '+(e.message||e));return;}
   let n=3;b.dataset.on=1;b.textContent='⏳ Berbunyi dalam 3…';toast('🔔 Bunyi ujian dalam 3 saat. Anda boleh tutup app untuk menguji azan semasa app ditutup.');
   const iv=setInterval(()=>{n--;if(n>0)b.textContent=`⏳ Berbunyi dalam ${n}…`;else if(n===0)b.textContent='⏹ Hentikan bunyi';else if(n<-90){clearInterval(iv);delete b.dataset.on;b.textContent='▶ Uji bunyi';}},1000);b.dataset.iv=iv;return;}if('Notification' in window&&Notification.permission==='default'){await Notification.requestPermission();permTxt();}
@@ -1110,7 +1111,7 @@ setTimeout(renderTakwim,50);
 /* ---------- VERSI APK (Capacitor): azan dijadual oleh Android ---------- */
 const NAT=!!window.__NAT;
 const capPlug=n=>{if(!NAT)return null;const C=window.Capacitor;try{if(C.Plugins&&C.Plugins[n])return C.Plugins[n];}catch(e){}try{if(typeof C.registerPlugin==='function')return C.registerPlugin(n);}catch(e){}return null;};
-const LN=capPlug('LocalNotifications');
+const LN=capPlug('LocalNotifications'), AZN=capPlug('MyqAzan');
 let natPerm='prompt';
 async function natSetup(){
   if(!LN)return;
@@ -1140,7 +1141,11 @@ async function natDo(){
       });
       const h=hOf(k); if(sh&&h&&h.m===9&&t.imsak-sh*6e4>now+3000)list.push({id:base+19,title:'Waktu sahur 🌙',body:`Imsak pada ${fmtT(t.imsak)} (${sh} minit lagi) · ${zone}`,channelId:'peringatan',schedule:{at:new Date(t.imsak-sh*6e4),allowWhileIdle:true}});
     });
-    if(list.length)await LN.schedule({notifications:list});
+    if(AZN){
+      const items=list.map(x=>({id:x.id,at:+x.schedule.at,title:x.title,body:x.body,ch:x.channelId}));
+      try{const r=await AZN.setSchedule({items:JSON.stringify(items)});LS.set('az_st',{ok:1,exact:!!r.exact,next:r.next||0,count:r.count||0,at:now});}
+      catch(e){LS.set('az_st',{ok:0,e:String(e&&e.message||e),at:now});if(list.length)await LN.schedule({notifications:list});}
+    }else if(list.length)await LN.schedule({notifications:list});
     LS.set('nat_sched',{n:list.length,at:now,until:list.length?Math.max(...list.map(x=>+x.schedule.at)):0});
   }catch(e){setStatus('Gagal menjadualkan azan: '+(e.message||e),1);}
 }
@@ -1172,7 +1177,7 @@ if(NAT){
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')natSchedule();});
   try{LN.addListener('localNotificationReceived',n=>{const x=n.extra||{};if(x.key&&document.visibilityState==='visible'){$('ovlSub').textContent=MAIN.includes(x.key)?'Telah masuk waktu':'Peringatan';$('ovlName').textContent=LABEL[x.key];$('ovlZone').textContent=`${fmtT(x.t)} · ${zoneLabel(cfg.zone)}`;$('ovl').classList.remove('hide');}});}catch(e){}
   $('bgNote').className='note';
-  $('bgNote').innerHTML='📱 <b>Versi APK:</b> azan dijadualkan oleh Android untuk 14 hari dan berbunyi walaupun app ditutup. Untuk hasil terbaik: Tetapan telefon → Apl → myQiblat → Bateri → <b>Tanpa had (Unrestricted)</b>. Buka app sekurang-kurangnya seminggu sekali supaya jadual dikemas kini.';
+  $('bgNote').innerHTML='📱 <b>Versi APK:</b> azan dijadualkan sebagai penggera jam Android untuk 14 hari dan berbunyi walaupun app ditutup (ikon ⏰ di bar status menunjukkan waktu solat seterusnya). Untuk hasil terbaik: Tetapan telefon → Apl → myQiblat → Bateri → <b>Tanpa had (Unrestricted)</b>. Buka app sekurang-kurangnya seminggu sekali supaya jadual dikemas kini.';
   azNote('✅ Azan myQiblat (biasa &amp; Subuh) terbina dalam APK — berbunyi tanpa internet, walaupun app ditutup.');
   const own=$('srcOwn'); if(own){own.disabled=true;own.title='Tidak disokong dalam versi APK';own.textContent='Fail sendiri (web sahaja)';}
 }
@@ -1958,7 +1963,7 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState!==
 const $=id=>document.getElementById(id);
 const LS={get(k,d){try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v);}catch(e){return d;}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v));}catch(e){}}};
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const VER='v24';
+const VER='v25';
 const NAT=!!window.__NAT, CP=NAT?window.Capacitor:null;
 const plug=n=>{if(!CP)return null;try{if(CP.Plugins&&CP.Plugins[n])return CP.Plugins[n];}catch(e){}try{if(typeof CP.registerPlugin==='function')return CP.registerPlugin(n);}catch(e){}return null;};
 if(NAT){ /* navigator.share dalam WebView APK -> plugin Share */
@@ -1987,6 +1992,10 @@ function render(){
    row('⏰','Waktu yang diberi azan/peringatan',nb?nb+' waktu':'Ikut tetapan asal','<button class="chip" data-go="1,plist">Ubah</button>')+
    `<div class="srow"><i>🌙</i><div><span>Peringatan sahur (bulan Ramadan sahaja)</span>
      <select id="setSahur" style="margin-top:4px">${[0,30,45,60,90].map(v=>`<option value="${v}"${v===sh?' selected':''}>${v?v+' minit sebelum imsak':'Tutup'}</option>`).join('')}</select></div></div>`+
+   (NAT?(()=>{const a=LS.get('az_st',null);if(!a)return row('🕌','Penjadual azan','Belum dijadualkan — buka tab Solat');
+      if(!a.ok)return row('🕌','Penjadual azan',`⚠️ ${esc(a.e)}`);
+      const nx=a.next?new Date(a.next).toLocaleString('ms-MY',{weekday:'short',hour:'numeric',minute:'2-digit'}):'-';
+      return row('🕌','Penjadual azan (penggera jam)',`${a.exact?'✅ Penggera tepat dibenarkan':'⚠️ Penggera tepat TIDAK dibenarkan — Tetapan → Apl → Akses apl khas → Penggera & peringatan'} · ${a.count} jadual · seterusnya ${nx}`);})():'')+
    (NAT?(()=>{const w=LS.get('wg_st',null);return row('🧩','Widget skrin utama',w?(w.ok?`✅ Dikemas kini ${new Date(w.at).toLocaleTimeString('ms-MY',{hour:'numeric',minute:'2-digit'})} · ${w.n} hari${w.w?' ('+esc(w.w)+')':''}`:`⚠️ ${esc(w.e)}`):'Belum dihantar','<button class="chip" id="wgSend">Hantar</button>');})():'')+
    `<h3 class="sh">Lokasi</h3>`+
    row('🏠','Lokasi rumah (musafir)',home?esc(home.name||'Rumah')+` · ${(+home.lat).toFixed(3)}, ${(+home.lon).toFixed(3)}`:'Belum ditetapkan','<button class="chip" data-go="2,tabM">Ubah</button>')+
