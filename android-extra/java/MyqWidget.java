@@ -75,7 +75,9 @@ public class MyqWidget extends AppWidgetProvider {
     public void onReceive(Context c, Intent i) {
         super.onReceive(c, i);
         String a = i.getAction();
-        if (TICK.equals(a) || Intent.ACTION_TIME_CHANGED.equals(a) || Intent.ACTION_TIMEZONE_CHANGED.equals(a)) refreshAll(c);
+        if (TICK.equals(a) || Intent.ACTION_TIME_CHANGED.equals(a) || Intent.ACTION_TIMEZONE_CHANGED.equals(a)
+                || Intent.ACTION_BOOT_COMPLETED.equals(a) || Intent.ACTION_MY_PACKAGE_REPLACED.equals(a)
+                || Intent.ACTION_DATE_CHANGED.equals(a)) refreshAll(c);
     }
 
     static void refreshAll(Context c) {
@@ -194,10 +196,10 @@ public class MyqWidget extends AppWidgetProvider {
         Intent i = new Intent(c, MyqWidget.class).setAction(TICK);
         PendingIntent p = PendingIntent.getBroadcast(c, 77, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         try {
-            if (Build.VERSION.SDK_INT >= 31 && !am.canScheduleExactAlarms()) am.set(AlarmManager.RTC, at, p);
-            else am.setExact(AlarmManager.RTC, at, p);
+            if (Build.VERSION.SDK_INT >= 31 && !am.canScheduleExactAlarms()) am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, p);
+            else am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, p);
         } catch (Exception e) {
-            am.set(AlarmManager.RTC, at, p);
+            try { am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, p); } catch (Exception e2) { am.set(AlarmManager.RTC_WAKEUP, at, p); }
         }
     }
 }
