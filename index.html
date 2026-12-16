@@ -266,8 +266,15 @@ nav.tabs button i{font-size:1.25rem}
   </div>
 
   <div class="card">
-    <h3>📍 Zon waktu solat (JAKIM)</h3>
-    <div class="seg"><button id="zGps">Ikut lokasi (GPS)</button><button id="zMan">Pilih manual</button></div>
+    <h3>📍 Zon / lokasi waktu solat</h3>
+    <div class="seg"><button id="zGps">Ikut GPS (JAKIM)</button><button id="zMan">Pilih zon</button><button id="zIntl">🌍 Luar negara</button></div>
+    <div id="zIntlBox" class="hide">
+      <div class="note" id="zIntlLoc">Lokasi: —</div>
+      <button class="btn sec" id="zIntlGps">📍 Kemas kini lokasi semasa</button>
+      <label>Kaedah kiraan</label>
+      <select id="zIntlMeth"></select>
+      <div class="note">Waktu dikira dalam telefon mengikut kedudukan matahari (anggaran ±1–2 minit). Jika berbeza, ikut azan masjid tempatan.</div>
+    </div>
     <div id="zManBox" class="hide">
       <label>Zon</label>
       <select id="zSel"><option value="">Memuatkan senarai zon…</option></select>
@@ -710,7 +717,7 @@ drawDial(); setInterval(()=>loc&&renderSun(),60000); requestAnimationFrame(rende
 /* ================= WAKTU SOLAT (JAKIM) ================= */
 (function(){
 const $=id=>document.getElementById(id);
-const TZ='Asia/Kuala_Lumpur', WS='https://api.waktusolat.app', ES='https://www.e-solat.gov.my/index.php?r=esolatApi/TakwimSolat&period=month&zone=';
+let TZ='Asia/Kuala_Lumpur', OFF=8*3600e3; const WS='https://api.waktusolat.app', ES='https://www.e-solat.gov.my/index.php?r=esolatApi/TakwimSolat&period=month&zone=';
 const LS={get(k,d){try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v);}catch(e){return d;}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v));}catch(e){}}};
 const ROWS=[['imsak','Imsak',1],['fajr','Subuh',0],['syuruk','Syuruk',1],['dhuhr','Zohor',0],['asr','Asar',0],['maghrib','Maghrib',0],['isha','Isyak',0]];
 const MAIN=['fajr','dhuhr','asr','maghrib','isha'];
@@ -721,12 +728,58 @@ const FALLBACK={Johor:'JHR01 JHR02 JHR03 JHR04',Kedah:'KDH01 KDH02 KDH03 KDH04 K
 let cfg=Object.assign({mode:'gps',zone:'',sound:'notif',azanSrc:'app',pre:0,wake:false,bells:{imsak:0,fajr:1,syuruk:0,dhuhr:1,asr:1,maghrib:1,isha:1}},LS.get('ws_cfg',{}));
 const save=()=>{LS.set('ws_cfg',cfg);if(window.__NAT&&typeof natSchedule==='function')natSchedule();};
 let days=LS.get('ws_days',{}); // 'YYYY-MM-DD' -> {hijri, imsak, fajr, ...(ms)}
+/* ---------- Mod Luar Negara: kiraan waktu solat dalam telefon ---------- */
+const DEVTZ=(()=>{try{return Intl.DateTimeFormat().resolvedOptions().timeZone||'Asia/Kuala_Lumpur';}catch(e){return 'Asia/Kuala_Lumpur';}})();
+function tzOff(tz){try{const d=new Date(),p={};new Intl.DateTimeFormat('en-US',{timeZone:tz,hourCycle:'h23',year:'numeric',month:'numeric',day:'numeric',hour:'numeric',minute:'numeric'}).formatToParts(d).forEach(x=>p[x.type]=x.value);
+  return Math.round((Date.UTC(+p.year,+p.month-1,+p.day,+p.hour%24,+p.minute)-d.getTime())/60e3)*60e3;}catch(e){return 8*3600e3;}}
+if(cfg.mode==='intl'){TZ=(cfg.intl&&cfg.intl.tz)||DEVTZ;OFF=tzOff(TZ);}
+const D2R=Math.PI/180;
+const METH={uq:{n:'Umm al-Qura (Arab Saudi)',f:18.5,im:90},mwl:{n:'Liga Muslim Sedunia (MWL)',f:18,i:17},egypt:{n:'Mesir (Egyptian Authority)',f:19.5,i:17.5},karachi:{n:'Karachi (Pakistan/India)',f:18,i:18},isna:{n:'ISNA (Amerika Utara)',f:15,i:15}};
+function julian(y,m,d){if(m<=2){y--;m+=12;}const A=Math.floor(y/100),B=2-A+Math.floor(A/4);return Math.floor(365.25*(y+4716))+Math.floor(30.6001*(m+1))+d+B-1524.5;}
+function sunPos(jd){const D=jd-2451545.0,g=(357.529+0.98560028*D)%360,q=(280.459+0.98564736*D)%360;
+  const L=(q+1.915*Math.sin(g*D2R)+0.020*Math.sin(2*g*D2R))%360,e=23.439-0.00000036*D;
+  let RA=Math.atan2(Math.cos(e*D2R)*Math.sin(L*D2R),Math.cos(L*D2R))/D2R/15;RA=((RA%24)+24)%24;
+  let eqt=q/15-RA;eqt=((eqt%24)+36)%24-12;return {decl:Math.asin(Math.sin(e*D2R)*Math.sin(L*D2R))/D2R,eqt};}
+function prayDay(y,m,d,lat,lon,meth,ramadan){
+  const jd0=julian(y,m,d)-lon/360,M=METH[meth]||METH.uq;
+  const transit=t=>12-sunPos(jd0+t/24).eqt-lon/15;
+  const angT=(ang,t,ccw)=>{const s=sunPos(jd0+t/24),dc=s.decl*D2R,la=lat*D2R,x=(-Math.sin(ang*D2R)-Math.sin(dc)*Math.sin(la))/(Math.cos(dc)*Math.cos(la));
+    if(x<-1||x>1)return NaN;const T=Math.acos(x)/D2R/15;return transit(t)+(ccw?-T:T);};
+  const asrT=t=>{const dc=sunPos(jd0+t/24).decl;return angT(-Math.atan(1/(1+Math.tan(Math.abs(lat-dc)*D2R)))/D2R,t,false);};
+  let g={f:5,r:6,z:12,a:13,s:18,i:18};for(const k in g)g[k]-=lon/15;
+  for(let it=0;it<2;it++)g={f:angT(M.f,g.f,true),r:angT(0.833,g.r,true),z:transit(g.z),a:asrT(g.a),s:angT(0.833,g.s,false),i:M.i?angT(M.i,g.i,false):NaN};
+  if(!M.i)g.i=g.s+(ramadan?120:M.im)/60;
+  const base=Date.UTC(y,m-1,d),ms=h=>isNaN(h)?NaN:Math.round((base+h*3600e3)/60e3)*60e3;
+  return {fajr:ms(g.f),syuruk:ms(g.r),dhuhr:ms(g.z),asr:ms(g.a),maghrib:ms(g.s),isha:ms(g.i)};}
+const HFU=(()=>{try{return new Intl.DateTimeFormat('en-u-ca-islamic-umalqura-nu-latn',{timeZone:'UTC',year:'numeric',month:'numeric',day:'numeric'});}catch(e){return null;}})();
+function hijriOfKey(k){if(!HFU)return null;const p={};try{HFU.formatToParts(new Date(Date.parse(k+'T12:00:00Z'))).forEach(x=>p[x.type]=x.value);}catch(e){return null;}return {y:parseInt(p.year),m:+p.month,d:+p.day};}
+function computeRange(startMs,n,T){const i=cfg.intl||{};
+  for(let j=0;j<n;j++){const dt=new Date(startMs+j*864e5),Y=dt.getUTCFullYear(),Mo=dt.getUTCMonth()+1,D=dt.getUTCDate(),k=`${Y}-${String(Mo).padStart(2,'0')}-${String(D).padStart(2,'0')}`;
+    const h=hijriOfKey(k),r=prayDay(Y,Mo,D,i.lat,i.lon,i.meth||'uq',!!(h&&h.m===9));
+    T[k]={zone:'INTL',hijri:h?`${h.y}-${String(h.m).padStart(2,'0')}-${String(h.d).padStart(2,'0')}`:'',imsak:r.fajr-600e3,...r};}}
+function intlLabel(){const i=cfg.intl||{};return `${i.name||(i.lat!=null?(+i.lat).toFixed(3)+', '+(+i.lon).toFixed(3):'Luar negara')}`;}
+function computeIntl(){
+  const i=cfg.intl;if(!i||i.lat==null){setStatus('Tekan "📍 Kemas kini lokasi semasa" dahulu.',1);render();return;}
+  for(const k in days)delete days[k];
+  const t=ymd(Date.now());computeRange(Date.UTC(+t.slice(0,4),+t.slice(5,7)-1,1),62,days);
+  pruneSave();$('zInfo').textContent=`🌍 Dikira dalam telefon · ${(METH[i.meth]||METH.uq).n} · zon masa ${TZ}`;setStatus('');render();}
+const inMY=p=>p.lat>0.8&&p.lat<7.6&&p.lon>99.5&&p.lon<119.5;
+async function intlName(lat,lon){try{const r=await Promise.race([fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=10&accept-language=ms&lat=${lat}&lon=${lon}`).then(r=>r.json()),new Promise((_,j)=>setTimeout(()=>j(0),6000))]);
+  const a=r.address||{};const c=a.city||a.town||a.village||a.county||a.state||'';return [c,a.country].filter(Boolean).join(', ');}catch(e){return '';}}
+function getPos(){return new Promise(res=>{const fb=()=>{const s=LS.get('myq_lastloc',null)||LS.get('qiblat_loc',null);res(s?{lat:s.lat,lon:s.lon}:null);};
+  if(!navigator.geolocation)return fb();navigator.geolocation.getCurrentPosition(p=>res({lat:p.coords.latitude,lon:p.coords.longitude}),fb,{enableHighAccuracy:false,timeout:12000,maximumAge:300000});});}
+async function goIntl(){
+  setStatus('🌍 Mendapatkan lokasi…');const p=await getPos();if(!p){setStatus('Lokasi tidak dapat diperoleh. Benarkan akses lokasi.',1);return;}
+  const old=cfg.intl||{},name=await intlName(p.lat,p.lon);
+  cfg.intl={lat:p.lat,lon:p.lon,tz:DEVTZ,name,meth:old.meth||((p.lat>12&&p.lat<33&&p.lon>34&&p.lon<60)?'uq':'mwl')};
+  cfg.mode='intl';cfg.zone='INTL';LS.set('ws_days',{});save();location.reload();}
+function leaveIntl(m){cfg.mode=m;cfg.zone='';LS.set('ws_days',{});LS.set('ws_lastpos',null);save();location.reload();}
 let zones=LS.get('ws_zones',null);
 
-const ymd=ms=>new Date(ms+8*3600e3).toISOString().slice(0,10);
+const ymd=ms=>new Date(ms+OFF).toISOString().slice(0,10);
 const fmtT=ms=>new Date(ms).toLocaleTimeString('ms-MY',{hour:'numeric',minute:'2-digit',hour12:true,timeZone:TZ}).replace(/\s?(PG|PTG|AM|PM)/i,m=>' '+m.trim().toLowerCase());
 function hijriTxt(h){if(!h)return'';const [y,m,d]=h.split('-').map(Number);return `${d} ${HM[m-1]||''} ${y}H`;}
-function zoneLabel(code){if(!code)return'';const z=(zones||[]).find(x=>x.jakimCode===code);return z?`${code} · ${z.daerah}`:code;}
+function zoneLabel(code){if(!code)return'';if(code==='INTL')return '🌍 '+intlLabel();const z=(zones||[]).find(x=>x.jakimCode===code);return z?`${code} · ${z.daerah}`:code;}
 function setStatus(t,warn){$('wStatus').innerHTML=t?`<span class="${warn?'warn':''}">${t}</span>`:'';}
 
 /* ---------- data fetching ---------- */
@@ -754,6 +807,7 @@ async function zoneFromGPS(){
   catch(e){const z=await getJSON(`${WS}/zones/gps?lat=${la}&long=${lo}`);return {zone:z.zone,src:null};}
 }
 async function sync(force){
+  if(cfg.mode==='intl'){computeIntl();return;}
   if(!navigator.onLine&&!force){render();return;}
   setStatus('Menyegerak dengan JAKIM…');
   try{
@@ -791,7 +845,7 @@ function events(){ // semua waktu hari ini & esok
 }
 function render(){
   const now=Date.now(), today=days[ymd(now)];
-  $('wZoneTxt').textContent=cfg.zone?`📍 ${zoneLabel(cfg.zone)}${cfg.mode==='gps'?' (ikut lokasi)':''}`:'Zon belum dipilih';
+  $('wZoneTxt').textContent=cfg.mode==='intl'?`${zoneLabel('INTL')} · ${(METH[(cfg.intl||{}).meth]||METH.uq).n}`:cfg.zone?`📍 ${zoneLabel(cfg.zone)}${cfg.mode==='gps'?' (ikut lokasi)':''}`:'Zon belum dipilih';
   $('wDateTxt').textContent=new Date().toLocaleDateString('ms-MY',{weekday:'long',day:'numeric',month:'long',year:'numeric',timeZone:TZ})+(today?` · ${hijriTxt(today.hijri)}`:'');
   if(!today){$('plist').innerHTML='<div class="prow"><span class="pn small">Tiada data untuk hari ini. Tekan Segerak.</span></div>';$('nextName').textContent='—';$('nextCd').textContent='--:--:--';return;}
   let cur=null; MAIN.concat('syuruk').forEach(k=>{if(today[k]<=now&&(!cur||today[k]>today[cur]))cur=k;});
@@ -895,9 +949,15 @@ function showTab(w){w=+w||0;['tabQ','tabW','tabM','tabK','tabT','tabD'].forEach(
 window.showTab=showTab;
 ['tQ','tW','tM','tK','tT','tD'].forEach((id,i)=>$(id).onclick=()=>showTab(i));
 $('qw').onclick=()=>showTab(1);
-function setMode(m){cfg.mode=m;save();$('zGps').classList.toggle('on',m==='gps');$('zMan').classList.toggle('on',m==='man');$('zManBox').classList.toggle('hide',m!=='man');}
-$('zGps').onclick=()=>{setMode('gps');sync(true);};
-$('zMan').onclick=()=>{setMode('man');if(!zones)loadZones();};
+function setMode(m){cfg.mode=m;save();$('zGps').classList.toggle('on',m==='gps');$('zMan').classList.toggle('on',m==='man');$('zIntl').classList.toggle('on',m==='intl');$('zManBox').classList.toggle('hide',m!=='man');$('zIntlBox').classList.toggle('hide',m!=='intl');
+  if(m==='intl'){$('zIntlLoc').innerHTML=`📍 <b>${intlLabel()}</b>${cfg.intl&&cfg.intl.lat!=null?` <span class="small">(${(+cfg.intl.lat).toFixed(4)}, ${(+cfg.intl.lon).toFixed(4)})</span>`:''}`;$('zSync').textContent='🔄 Kira semula';}else $('zSync').textContent='🔄 Segerak semula dengan JAKIM';}
+$('zIntlMeth').innerHTML=Object.entries(METH).map(([k,v])=>`<option value="${k}">${v.n}</option>`).join('');
+$('zIntlMeth').value=(cfg.intl&&cfg.intl.meth)||'uq';
+$('zIntlMeth').onchange=()=>{cfg.intl=Object.assign({},cfg.intl,{meth:$('zIntlMeth').value});save();computeIntl();};
+$('zIntl').onclick=()=>{if(cfg.mode==='intl')return;goIntl();};
+$('zIntlGps').onclick=async()=>{setStatus('📍 Mendapatkan lokasi…');const p=await getPos();if(!p){setStatus('Lokasi tidak dapat diperoleh.',1);return;}const name=await intlName(p.lat,p.lon);cfg.intl=Object.assign({},cfg.intl,{lat:p.lat,lon:p.lon,name});save();setMode('intl');computeIntl();};
+$('zGps').onclick=()=>{if(cfg.mode==='intl')return leaveIntl('gps');setMode('gps');sync(true);};
+$('zMan').onclick=()=>{if(cfg.mode==='intl')return leaveIntl('man');setMode('man');if(!zones)loadZones();};
 $('zSel').onchange=()=>{const z=$('zSel').value;if(!z)return;if(z!==cfg.zone){for(const k in days)delete days[k];}cfg.zone=z;save();sync(true);};
 $('zSync').onclick=()=>sync(true);
 $('plist').onclick=e=>{const b=e.target.closest('.bell');if(!b)return;const k=b.dataset.k;cfg.bells[k]=cfg.bells[k]?0:1;save();render();if(cfg.bells[k]&&'Notification' in window&&Notification.permission==='default')Notification.requestPermission();};
@@ -934,7 +994,8 @@ async function openMonth(y,m){
   monY=y;monM=m;$('mon').classList.remove('hide');$('monTitle').textContent=`${BM[m-1]} ${y}`;$('monZone').textContent=zoneLabel(cfg.zone);
   if(!cfg.zone){$('monBody').innerHTML='<div class="note warn">Pilih zon dahulu.</div>';return;}
   let T=days; const nd=new Date(Date.UTC(y,m,0)).getUTCDate();
-  if(monthKeys(days,y,m).length<nd){
+  if(cfg.mode==='intl'&&monthKeys(days,y,m).length<nd){T={};computeRange(Date.UTC(y,m-1,1),nd,T);}
+  else if(monthKeys(days,y,m).length<nd){
     $('monBody').innerHTML='<div class="note">Memuatkan…</div>'; T={};
     try{mergeV2(await getJSON(`${WS}/v2/solat/${cfg.zone}?year=${y}&month=${m}`),T);}
     catch(e){ $('monBody').innerHTML=`<div class="note warn">Gagal memuatkan (${e.message}). Perlukan internet.</div>`; monData=null; return;}
@@ -948,7 +1009,7 @@ async function openMonth(y,m){
 }
 function monthText(){
   if(!monData)return '';
-  return `Waktu Solat ${BM[monM-1]} ${monY}\nZon ${zoneLabel(cfg.zone)} (JAKIM)\n\nTarikh | Subuh | Zohor | Asar | Maghrib | Isyak\n`+
+  return `Waktu Solat ${BM[monM-1]} ${monY}\n${cfg.mode==='intl'?`${intlLabel()} (${(METH[(cfg.intl||{}).meth]||METH.uq).n})`:`Zon ${zoneLabel(cfg.zone)} (JAKIM)`}\n\nTarikh | Subuh | Zohor | Asar | Maghrib | Isyak\n`+
     monData.map(d=>`${d.k.slice(8)}/${d.k.slice(5,7)} | ${hm(d.fajr)} | ${hm(d.dhuhr)} | ${hm(d.asr)} | ${hm(d.maghrib)} | ${hm(d.isha)}`).join('\n')+'\n\nSumber: e-Solat JAKIM · myQiblat';
 }
 $('monBtn').onclick=()=>{const t=ymd(Date.now());openMonth(+t.slice(0,4),+t.slice(5,7));};
@@ -964,6 +1025,11 @@ function toast(t){let el=document.getElementById('toast');if(!el){el=document.cr
 const dKm=(a,b)=>{const R=Math.PI/180,dp=(b.lat-a.lat)*R,dl=(b.lon-a.lon)*R,x=Math.sin(dp/2)**2+Math.cos(a.lat*R)*Math.cos(b.lat*R)*Math.sin(dl/2)**2;return 12742*Math.atan2(Math.sqrt(x),Math.sqrt(1-x));};
 window.addEventListener('myq-loc',async e=>{
   const p=e.detail, last=LS.get('ws_lastpos',null);
+  if(cfg.mode==='intl'){const i=cfg.intl||{};
+    if(inMY(p)){toast(`🇲🇾 Anda kini di Malaysia. <button class="chip" id="tBackMY">Kembali ke waktu JAKIM</button>`);setTimeout(()=>{const b=document.getElementById('tBackMY');if(b)b.onclick=()=>leaveIntl('gps');},50);return;}
+    if(i.lat==null||dKm({lat:+i.lat,lon:+i.lon},p)>15){const name=await intlName(p.lat,p.lon);cfg.intl=Object.assign({},i,{lat:p.lat,lon:p.lon,name});save();computeIntl();toast(`🌍 Lokasi dikemas kini: <b>${intlLabel()}</b>. Waktu solat dikira semula.`);}
+    return;}
+  if(cfg.mode==='gps'&&!inMY(p)){if(!sessionStorage.getItem('intlAsk')){sessionStorage.setItem('intlAsk','1');toast(`🌍 Anda di luar Malaysia — waktu JAKIM tidak terpakai di sini. <button class="chip" id="tGoIntl">Tukar ke Mod Luar Negara</button>`);setTimeout(()=>{const b=document.getElementById('tGoIntl');if(b)b.onclick=goIntl;},50);}return;}
   if(last&&dKm(last,p)<5&&cfg.zone)return;
   let z=null;
   try{const r=await getJSON(`${WS}/zones/gps?lat=${p.lat.toFixed(5)}&long=${p.lon.toFixed(5)}`);z=r.zone||r.jakimCode||null;}catch(err){return;}
@@ -1028,8 +1094,8 @@ function renderTakwim(){
   const ev=EV.map(e=>{const x=a.find(o=>o.h&&o.h.m===e[0]&&o.h.d===e[1]);return x?{e,x}:null;}).filter(Boolean).sort((p,q)=>p.x.i-q.x.i);
   s+='<div class="hlist">'+ev.map(({e,x})=>`<div class="hrow"><i>${e[3]}</i><div><b>${e[2]}</b><span>${hTxt(x.h)} · ${dTxt(x.k)}</span></div><em>${x.i===0?'Hari ini':x.i===1?'Esok':x.i+' hari'}</em></div>`).join('')+'</div>';
   const nb=a.find(o=>o.i>0&&o.h&&o.h.d===13&&!(o.h.m===12)&&o.h.m!==9), nI=a.find(o=>o.i>0&&WD(o.k)===1), nK=a.find(o=>o.i>0&&WD(o.k)===4);
-  s+=`<div class="note" style="margin-top:8px"><b>Puasa sunat seterusnya:</b> Isnin ${nI?dTxt(nI.k):''} · Khamis ${nK?dTxt(nK.k):''}${nb?` · Ayyamul Bidh bermula ${dTxt(nb.k)} (13–15 ${HM[nb.h.m-1]})`:''}</div>`;
-  s+=`<div class="note">Tarikh Hijrah bulan semasa ikut takwim JAKIM. Tarikh akan datang ialah anggaran; awal Ramadan, Syawal dan Zulhijah tertakluk kepada pengisytiharan rasmi (rukyah).</div>`;
+  s+=`<div class="note" style="margin-top:8px"><b>Puasa sunat seterusnya:</b> ${nI?dTxt(nI.k):''} · ${nK?dTxt(nK.k):''}${nb?` · Ayyamul Bidh bermula ${dTxt(nb.k)} (13–15 ${HM[nb.h.m-1]})`:''}</div>`;
+  s+=`<div class="note">Tarikh Hijrah bulan semasa ikut ${cfg.mode==='intl'?'takwim Umm al-Qura':'takwim JAKIM'}. Tarikh akan datang ialah anggaran; awal Ramadan, Syawal dan Zulhijah tertakluk kepada pengisytiharan rasmi (rukyah).</div>`;
   el.innerHTML=s;
   const nr=a.find(o=>o.h&&o.h.m===9);
   $('imskBtn').textContent=`🌙 Jadual Imsakiyah Ramadan ${nr?nr.h.y+'H':''}`;
@@ -1071,6 +1137,7 @@ function sahurCheck(){
 let imsk=null;
 async function openImsk(){
   $('imsk').classList.remove('hide'); $('imskZone').textContent=zoneLabel(cfg.zone);
+  if(cfg.mode==='intl'){$('imskBody').innerHTML='<div class="note warn">Jadual Imsakiyah hanya untuk zon JAKIM (Malaysia). Dalam mod luar negara, lihat jadual bulanan.</div>';return;}
   if(!cfg.zone){$('imskBody').innerHTML='<div class="note warn">Pilih zon waktu solat dahulu.</div>';return;}
   const a=buildMap(); const st=a.find(o=>o.h&&o.h.m===9);
   if(!st){$('imskBody').innerHTML='<div class="note warn">Tarikh Ramadan tidak dapat dikira.</div>';return;}
@@ -1158,9 +1225,9 @@ async function natWidget(){
   try{
     const ks=Object.keys(days).filter(k=>k>=ymd(Date.now()-864e5)).sort().slice(0,32), D={};
     ks.forEach(k=>{const t=days[k],hh=hOf(k),ram=!!(hh&&hh.m===9&&t.imsak),keys=ram?['imsak',...MAIN]:MAIN;D[k]={t:keys.map(x=>t[x]),n:keys.map(x=>LABEL[x]),h:hijriTxt(t.hijri),g:new Date(Date.parse(k+'T12:00:00+08:00')).toLocaleDateString('ms-MY',{weekday:'long',day:'numeric',month:'short',year:'numeric',timeZone:TZ})};});
-    const z=(zones||[]).find(x=>x.jakimCode===cfg.zone), q=window.QIB&&window.QIB.q();
+    const z=cfg.mode==='intl'?null:(zones||[]).find(x=>x.jakimCode===cfg.zone), q=window.QIB&&window.QIB.q();
     if(!ks.length){LS.set('wg_st',{ok:0,e:'tiada data waktu solat',at:Date.now()});return;}
-    const json=JSON.stringify({zone:z?`${(z.daerah||'').split(',')[0]} (${cfg.zone})`:cfg.zone,qibla:q!=null?q.toFixed(0)+'°':'',days:D});
+    const json=JSON.stringify({zone:cfg.mode==='intl'?intlLabel():z?`${(z.daerah||'').split(',')[0]} (${cfg.zone})`:cfg.zone,qibla:q!=null?q.toFixed(0)+'°':'',days:D});
     let ok=0,err='';
     LS.set('wg_st',{ok:0,e:'sedang menghantar… (langkah 2, '+ks.length+' hari)',at:Date.now()});
     try{if(!PREF)throw new Error('plugin tiada');await tmo(PREF.set({key:'myq_widget',value:json}),5000,'Preferences');ok++;}catch(e){err='Pref: '+(e.message||e);}
@@ -1182,7 +1249,7 @@ if(NAT){
   const own=$('srcOwn'); if(own){own.disabled=true;own.title='Tidak disokong dalam versi APK';own.textContent='Fail sendiri (web sahaja)';}
 }
 
-window.MYQ={days:()=>days,ymd,fmtT,LABEL,toast};
+window.MYQ={days:()=>days,ymd,fmtT,LABEL,toast,tz:()=>TZ};
 
 /* ---------- start ---------- */
 setMode(cfg.mode); showAz(); setTimeout(azPrefetch,4000); permTxt(); if(zones)fillZones(); else loadZones();
@@ -1277,7 +1344,7 @@ $('mDays').oninput=()=>{const n=parseInt($('mDays').value,10);let t='';
   else t='<span style="color:var(--ok)">Kurang 4 hari: boleh jamak &amp; qasar sepanjang perjalanan dan di destinasi (maksimum 3 hari, tidak termasuk hari tiba &amp; keluar), jika syarat jarak dipenuhi.</span>';
   $('mDaysRes').innerHTML=t;};
 const TZ='Asia/Kuala_Lumpur';
-const ymd=ms=>new Date(ms+8*3600e3).toISOString().slice(0,10);
+const ymd=ms=>(window.MYQ&&window.MYQ.ymd)?window.MYQ.ymd(ms):new Date(ms+8*3600e3).toISOString().slice(0,10);
 const fmt=ms=>new Date(ms).toLocaleTimeString('ms-MY',{hour:'numeric',minute:'2-digit',hour12:true,timeZone:TZ}).replace(/\s?(PG|PTG|AM|PM)/i,m=>' '+m.trim().toLowerCase());
 function wins(){
   const days=LS.get('ws_days',{}), t=days[ymd(Date.now())], tm=days[ymd(Date.now()+864e5)];
@@ -1392,7 +1459,7 @@ const DZ=[
  {ar:'ٱللَّٰهُمَّ صَلِّ عَلَىٰ مُحَمَّدٍ',rm:'Allahumma solli ‘ala Muhammad',mn:'Ya Allah, limpahkan selawat ke atas Nabi Muhammad'}
 ];
 const SEQ=[1,2,3];
-const today=()=>new Date(Date.now()+8*3600e3).toISOString().slice(0,10);
+const today=()=>new Date(Date.now()-new Date().getTimezoneOffset()*60e3).toISOString().slice(0,10);
 let st=Object.assign({dz:0,step:0,count:0,rounds:0,total:0,target:33,day:today(),todayN:0},LS.get('tsb',{}));
 if(st.day!==today()){st.day=today();st.todayN=0;}
 let saveT=null; const save=()=>{clearTimeout(saveT);saveT=setTimeout(()=>LS.set('tsb',st),300);};
@@ -1645,7 +1712,7 @@ const MAT=[
 
 const AD='٠١٢٣٤٥٦٧٨٩', an=n=>String(n).replace(/\d/g,d=>AD[d]);
 let mt=LS.get('mat_t',null), mk=LS.get('mat_k','k');
-const pt=()=>mt||(new Date(Date.now()+8*3600e3).getUTCHours()>=12?'petang':'pagi');
+const pt=()=>mt||(new Date().getHours()>=12?'petang':'pagi');
 const pv=s=>s.replace(/\{\{([^|}]*)\|([^}]*)\}\}/g,(m,a,b)=>pt()==='pagi'?a:b);
 function mRender(){
   $('mtPagi').classList.toggle('on',pt()==='pagi');$('mtPetang').classList.toggle('on',pt()==='petang');
@@ -1963,7 +2030,7 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState!==
 const $=id=>document.getElementById(id);
 const LS={get(k,d){try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v);}catch(e){return d;}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v));}catch(e){}}};
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const VER='v25';
+const VER='v26';
 const NAT=!!window.__NAT, CP=NAT?window.Capacitor:null;
 const plug=n=>{if(!CP)return null;try{if(CP.Plugins&&CP.Plugins[n])return CP.Plugins[n];}catch(e){}try{if(typeof CP.registerPlugin==='function')return CP.registerPlugin(n);}catch(e){}return null;};
 if(NAT){ /* navigator.share dalam WebView APK -> plugin Share */
@@ -1982,7 +2049,7 @@ function goto(tab,id){closeSet();window.showTab&&window.showTab(tab);setTimeout(
 function row(ic,lbl,val,btn){return `<div class="srow"><i>${ic}</i><div><span>${lbl}</span><b>${val}</b></div>${btn||''}</div>`;}
 function render(){
   const c=LS.get('ws_cfg',{}), home=LS.get('mf_home',null), ql=LS.get('qiblat_loc',null), sh=LS.get('ram_sahur',45);
-  const zone=c.zone?`${c.zone} · ${c.mode==='man'?'manual':'ikut GPS'}`:'Belum dipilih';
+  const zone=c.mode==='intl'?`🌍 ${(c.intl&&c.intl.name)||'Luar negara'} · mod luar negara`:c.zone?`${c.zone} · ${c.mode==='man'?'manual':'ikut GPS'}`:'Belum dipilih';
   const snd=(SND[c.sound]||'Bunyi notifikasi telefon')+(c.sound==='azan'?(c.azanSrc==='own'?' (fail sendiri)':' (azan myQiblat)'):'');
   const nb=Object.entries(c.bells||{}).filter(x=>x[1]).length;
   $('setBody').innerHTML=
