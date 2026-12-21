@@ -171,6 +171,29 @@ jobs:
                   ws.setBuiltInZoomControls(false);
                   getBridge().getWebView().setHorizontalScrollBarEnabled(false);
                   getBridge().getWebView().setOverScrollMode(android.view.View.OVER_SCROLL_NEVER);
+                  fullscreen();
+              }
+
+              /* Skrin penuh: sembunyi bar status & navigasi (leret dari tepi untuk papar sementara) */
+              void fullscreen() {
+                  try {
+                      android.view.Window w = getWindow();
+                      int bg = android.graphics.Color.parseColor("#0B3D2E");
+                      w.getDecorView().setBackgroundColor(bg);
+                      w.setStatusBarColor(bg);
+                      w.setNavigationBarColor(bg);
+                      androidx.core.view.WindowInsetsControllerCompat c = androidx.core.view.WindowCompat.getInsetsController(w, w.getDecorView());
+                      c.setAppearanceLightStatusBars(false);
+                      c.setAppearanceLightNavigationBars(false);
+                      c.setSystemBarsBehavior(androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                      c.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars());
+                  } catch (Exception e) { }
+              }
+
+              @Override
+              public void onWindowFocusChanged(boolean hasFocus) {
+                  super.onWindowFocusChanged(hasFocus);
+                  if (hasFocus) fullscreen();
               }
 
               @Override
@@ -182,6 +205,7 @@ jobs:
               @Override
               public void onResume() {
                   super.onResume();
+                  fullscreen();
                   try { MyqWidget.refreshAll(this); } catch (Exception e) { }
               }
           }
