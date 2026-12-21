@@ -554,7 +554,7 @@ function drawDial(){
   }
   const L={0:'U',90:'T',180:'S',270:'B'};
   for(const k in L){const a=(k-90)*R;h+=`<text x="${100+74*Math.cos(a)}" y="${100+74*Math.sin(a)+5}" text-anchor="middle" font-size="14" font-weight="700" fill="${k==0?'#ff6b6b':'#f3f1e8'}">${L[k]}</text>`;}
-  if(qibla!==null){
+  if(qibla!==null&&!nearKaaba()){
     const a=(qibla-90)*R;
     h+=`<line x1="100" y1="100" x2="${100+60*Math.cos(a)}" y2="${100+60*Math.sin(a)}" stroke="#e8c468" stroke-width="2.5" stroke-dasharray="4 3"/>`;
     const x=100+84*Math.cos(a), y=100+84*Math.sin(a);
@@ -705,9 +705,18 @@ function updateAcc(){
   $('acc').textContent=a.length?a.join(' / '):'--';
 }
 
+/* ---------- Berhampiran Kaabah: arah kompas tidak bermakna ---------- */
+function nearKaaba(){if(!loc)return false;const d=distKm(loc.lat,loc.lon,KAABA.lat,KAABA.lon);return d<2||(!!loc.acc&&d<20&&d*1000<3*loc.acc);}
+let wasNear=null;
+function nearUI(n){if(n===wasNear)return;wasNear=n;$('wrap').classList.toggle('nearK',n);drawDial();
+  if(n){$('wrap').classList.remove('aligned');document.body.classList.remove('aligned');$('diffTxt').textContent='🕋';$('diffSub').textContent='Hadap Kaabah secara terus';
+    $('status').innerHTML='🕋 <b>Anda berada berhampiran Kaabah.</b> Di sini kompas & GPS tidak cukup tepat untuk menentukan arah. Hadaplah Kaabah secara terus, atau ikut saf / arah imam.';}
+  else{$('diffTxt').textContent='--°';$('diffSub').textContent=heading==null?'Tekan Mula':'';$('status').textContent='';}}
 /* ---------- Render loop ---------- */
 function render(){
-  if(heading!=null){
+  const nk=nearKaaba();nearUI(nk);
+  if(heading!=null&&nk){$('dial').style.transform=`rotate(${-heading}deg)`;$('hd').textContent=fmt(heading);}
+  else if(heading!=null){
     $('dial').style.transform=`rotate(${-heading}deg)`;
     $('hd').textContent=fmt(heading);
     if(qibla!=null){
@@ -736,7 +745,7 @@ let deferredPrompt=null;
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferredPrompt=e;$('installBtn').classList.remove('hide');});
 $('installBtn').onclick=async()=>{if(!deferredPrompt)return;deferredPrompt.prompt();await deferredPrompt.userChoice;deferredPrompt=null;$('installBtn').classList.add('hide');};
 window.addEventListener('appinstalled',()=>$('installBtn').classList.add('hide'));
-window.QIB={q:()=>qibla,decl:declVal,started:()=>gotEvent};
+window.QIB={q:()=>qibla,decl:declVal,started:()=>gotEvent,near:()=>nearKaaba()};
 $('declAuto').onchange=()=>{try{localStorage.setItem('decl_auto',$('declAuto').checked?'1':'0');}catch(e){}declUI();};
 $('decl').addEventListener('input',()=>{try{localStorage.setItem('decl_man',$('decl').value);}catch(e){}});
 declUI();
@@ -2033,7 +2042,8 @@ function stopSensors(){window.removeEventListener('deviceorientationabsolute',on
 function draw(){
   if(!on)return;
   const q=qib(), W=$('arView').clientWidth, mk=$('arMark'), msg=$('arMsg'), info=$('arInfo');
-  if(q==null){msg.textContent='Lokasi belum ada. Tekan "Mula" di tab Qiblat dahulu.';mk.style.display='none';}
+  if(window.QIB&&window.QIB.near&&window.QIB.near()){msg.textContent='🕋 Anda berhampiran Kaabah — hadap Kaabah secara terus.';info.textContent='Kompas & GPS tidak cukup tepat pada jarak sedekat ini.';mk.style.display='none';$('arL').style.display=$('arR').style.display='none';$('ar').classList.remove('al');}
+  else if(q==null){msg.textContent='Lokasi belum ada. Tekan "Mula" di tab Qiblat dahulu.';mk.style.display='none';}
   else if(camH==null){msg.textContent=flat?'Tegakkan telefon — halakan kamera ke hadapan.':'Menunggu data kompas… gerakkan telefon membentuk angka 8.';mk.style.display='none';$('arL').style.display=$('arR').style.display='none';}
   else if(flat){msg.textContent='Tegakkan telefon — halakan kamera ke hadapan.';}
   else{
@@ -2066,7 +2076,7 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState!==
 const $=id=>document.getElementById(id);
 const LS={get(k,d){try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v);}catch(e){return d;}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v));}catch(e){}}};
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const VER='v27';
+const VER='v28';
 const NAT=!!window.__NAT, CP=NAT?window.Capacitor:null;
 const plug=n=>{if(!CP)return null;try{if(CP.Plugins&&CP.Plugins[n])return CP.Plugins[n];}catch(e){}try{if(typeof CP.registerPlugin==='function')return CP.registerPlugin(n);}catch(e){}return null;};
 if(NAT){ /* navigator.share dalam WebView APK -> plugin Share */
